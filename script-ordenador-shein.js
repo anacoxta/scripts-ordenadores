@@ -6,16 +6,18 @@
 // 2. Se quiser, aplique os filtros da lista antes de executar o script.
 // 3. Copie este arquivo inteiro e cole no console do navegador.
 //
-// Recarregar a página desfaz a organização feita pelo script.
-// Para ter uma referência de tempo: no teste de 30/11/2026, a Shein carregou
-// 1.800 produtos em 7 minutos e 30 segundos.
+// Observações:
+// - Para cancelar o script, digite no console: window.__sheinWishlistSorter.stop()
+// - Recarregar a página desfaz a organização feita pelo script.
+// - Referência de tempo: no teste de 30/11/2026, o script processou e
+// organizou 1.800 produtos em 3 minutos e 52 segundos com os settings padrão.
 
 (async () => {
   // Ajuste aqui o intervalo entre as rolagens, a espera no fim da lista e o
   // espaçamento entre os cards. Se a Shein estiver demorando para carregar,
   // aumentar os tempos dá mais oportunidade para os produtos aparecerem.
   const settings = {
-    waitBetweenScrollsMs: 800,
+    waitBetweenScrollsMs: 10,
     waitAtBottomMs: 2000,
     stableBottomChecks: 6,
     maxScrollSteps: 15000,
@@ -43,6 +45,8 @@
     },
   };
   window[stateKey] = state;
+  // Marca o início da execução para calcular o tempo total ao terminar.
+  const startTime = performance.now();
   // Espera pelo tempo informado sem travar o navegador. Nesse intervalo, a
   // Shein pode carregar mais produtos.
   const sleep = (milliseconds) =>
@@ -100,6 +104,22 @@
 
   try {
     const container = findWishlistContainer();
+
+    // Ajusta o espaço acima da lista para evitar que o filtro deixe um vão
+    // grande na página. A regra usa !important para prevalecer sobre o estilo
+    // da Shein e continua funcionando se o elemento for recriado na página.
+    const filterStyleId = 'shein-wishlist-filter-spacing';
+    let filterStyle = document.getElementById(filterStyleId);
+    if (!filterStyle) {
+      filterStyle = document.createElement('style');
+      filterStyle.id = filterStyleId;
+      document.head.appendChild(filterStyle);
+    }
+    filterStyle.textContent = `
+      .wish-products__filter {
+        padding-top: calc(44px + var(--wish-tab-height, 11.7vw) + 90px) !important;
+      }
+    `;
     const initialColumns = getColumns(container);
     const seenCards = new Set();
     let largestCardCount = 0;
@@ -260,10 +280,8 @@
     const fragment = document.createDocumentFragment();
     entries.forEach((entry) => fragment.appendChild(entry.card));
     leftColumn.appendChild(fragment);
-    // Transforma a primeira coluna em um grid e esconde a segunda, que agora
-    // está vazia. O grid ajusta a quantidade de colunas ao espaço disponível,
-    // com cards de pelo menos 250px quando houver espaço. A largura máxima do
-    // grid é 555px. Os cards são preenchidos por linha, da esquerda à direita.
+    // Ajustes de estilo e responsividade para que seja possível mexer
+    // no tamanho da janela e otimizar a visualização dos produtos.
     leftColumn.style.setProperty('display', 'grid', 'important');
     leftColumn.style.setProperty(
       'grid-template-columns',
@@ -274,7 +292,6 @@
     leftColumn.style.setProperty('gap', settings.gridGap, 'important');
     leftColumn.style.setProperty('flex', '1 1 100%', 'important');
     leftColumn.style.setProperty('width', '100%', 'important');
-    leftColumn.style.setProperty('max-width', '555px', 'important');
     leftColumn.style.setProperty('min-width', '0', 'important');
     rightColumn.style.setProperty('display', 'none', 'important');
     // Mostra o total de cards, esgotados e produtos sem preço reconhecido.
@@ -300,5 +317,15 @@
   } finally {
     // Permite uma nova execução, inclusive depois de um erro ou interrupção.
     state.running = false;
+    // Converte o tempo decorrido em horas, minutos e segundos para facilitar
+    // a leitura. Os segundos incluem duas casas decimais para os testes rápidos.
+    const elapsedSeconds =
+      Math.round((performance.now() - startTime) / 10) / 100;
+    const hours = Math.floor(elapsedSeconds / 3600);
+    const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+    const seconds = (elapsedSeconds % 60).toFixed(2);
+    console.info(
+      `[ScriptShein] Tempo de execução: ${hours}h ${minutes}min ${seconds}s.`,
+    );
   }
 })();
