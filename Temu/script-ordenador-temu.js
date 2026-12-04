@@ -9,7 +9,7 @@
 // - Para interromper: window.__temuSorter.stop()
 // - Recarregar a página desfaz a organização feita pelo script.
 // - Referência de tempo: no teste de 04/12/2026, o script processou e
-// organizou 130 produtos em 21 segundos com os settings padrão (50).
+// organizou 130 produtos em 21 segundos com os settings padrão.
 
 (async () => {
   // Ajuste os intervalos se os produtos demorarem para carregar. As verificações
