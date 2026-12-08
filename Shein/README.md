@@ -6,7 +6,7 @@ Produtos esgotados são jogados para o fim da lista. E se o preço de algum prod
 
 ## Como usar
 
-1. Abra sua lista de desejos da Shein no navegador e entre no Modo Mobile pelo painel Inspect (Inspecionar);
+1. Acesse [m.shein.com/br/](https://m.shein.com/br/) no navegador e abra sua lista de desejos;
    - Se quiser, aplique os filtros próprios da Shein na lista antes de continuar;
 2. Abra o console do navegador;
 3. Copie todo o conteúdo de `script-ordenador-shein.js`, cole no console e execute;
@@ -24,7 +24,7 @@ No teste de 30/11/2026, a Shein carregou 1.800 produtos em 7 minutos e 30 segund
 
 ## Como funciona
 
-O script rola a página aos poucos para carregar os cards dos produtos, que aparecem conforme a lista é percorrida. Ao encontrar a seção de recomendações “Você também pode gostar”, que fica depois do final da lista de desejos, o script para de descer e verifica se a wishlist terminou de carregar. Depois, remove a seção de recomendações da página, lê os preços dos itens da wishlist e organiza os cards em um grid.
+O script rola a página aos poucos para carregar os cards dos produtos, que aparecem conforme a lista é percorrida. Ao encontrar a seção de recomendações “Você também pode gostar”, o script para de descer e verifica se a wishlist terminou de carregar. Se essa seção não aparecer, ele usa o fim da página como referência. Depois, remove as recomendações, quando presentes, lê os preços e organiza os cards em um grid.
 
 O valor usado é o preço exibido no card, inclusive quando aparece como “Estimado”. Ele pode ser diferente do valor final no carrinho. A espera ajuda a identificar o fim da lista, mas uma resposta muito lenta ainda pode chegar depois; por isso, confira o total informado no console.
 
@@ -37,7 +37,7 @@ No início do script, o objeto `settings` permite ajustar os intervalos entre ro
 
 ## Estrutura da lista na Shein
 
-Na versão analisada da página mobile em 30/11/2026, a Shein distribui os produtos da lista de desejos em duas colunas separadas dentro de um mesmo container, assim:
+Na versão mobile, a Shein distribui os produtos da lista de desejos em colunas separadas dentro de um mesmo container. A quantidade de colunas pode variar conforme a largura da página. Este exemplo mostra duas:
 
 ```text
 +--------------------------------------------------------------+
@@ -60,5 +60,5 @@ Na versão analisada da página mobile em 30/11/2026, a Shein distribui os produ
 +--------------------------------------------------------------+
 ```
 
-O script, depois de carregar a listade desejos completa, move todos os cards para a primeira coluna e a transforma em um grid responsivo. A segunda coluna, agora vazia, é eliminada visualmente da tela.
+Depois de carregar a lista de desejos, o script move todos os cards para a primeira coluna e a transforma em um grid responsivo. As demais colunas, agora vazias, ficam ocultas.
 A seção de recomendações usa as mesmas classes, mas fica fora da ordenação. Como ela vai carregando mais sugestões de produtos conforme a página desce, o script para de rolar ao encontrá-la. Assim, ele não fica passeando pelas recomendações em vez de ordenar a wishlist.

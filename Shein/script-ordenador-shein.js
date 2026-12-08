@@ -2,7 +2,7 @@
 // Organiza temporariamente a lista de desejos da Shein pelo preço exibido.
 
 /* ############ INSTRUÇÕES ########### */
-// 1. Abra sua lista de desejos e ative o Modo Mobile pelo painel Inspect do navegador.
+// 1. Acesse https://m.shein.com/br/ no navegador e abra sua lista de desejos.
 // 2. Se quiser, aplique os filtros da lista antes de executar o script.
 // 3. Copie este arquivo inteiro e cole no console do navegador.
 //
@@ -81,7 +81,7 @@
     const totalCents = reais * 100 + cents;
     return Number.isSafeInteger(totalCents) ? totalCents : null;
   };
-  // Procura uma lista com duas colunas e pelo menos um card. As recomendações
+  // Procura uma lista com pelo menos uma coluna e um card. As recomendações
   // usam as mesmas classes, então containers dentro de section.recommend-flow
   // ficam de fora. Se houver mais de uma lista possível, o script para para
   // não correr o risco de organizar a lista errada.
@@ -91,12 +91,12 @@
     ).filter(
       (container) =>
         !container.closest('section.recommend-flow') &&
-        getColumns(container).length === 2 &&
+        getColumns(container).length > 0 &&
         getCards(container).length > 0,
     );
     if (candidates.length !== 1) {
       throw new Error(
-        `[ScriptShein] Esperava encontrar uma lista de produtos com duas colunas, mas encontrei ${candidates.length}.`,
+        `[ScriptShein] Esperava encontrar uma lista de produtos com colunas, mas encontrei ${candidates.length}.`,
       );
     }
     return candidates[0];
@@ -134,7 +134,7 @@
         getColumns(container).some(
           (column, index) => column !== initialColumns[index],
         ) ||
-        getColumns(container).length !== 2
+        getColumns(container).length !== initialColumns.length
       ) {
         throw new Error(
           '[ScriptShein] A estrutura da lista mudou durante o carregamento. Nenhum card foi reorganizado.',
@@ -276,7 +276,7 @@
     });
     // Move os próprios cards para a primeira coluna, sem criar cópias. O
     // fragmento reúne os elementos antes de colocá-los de volta na página.
-    const [leftColumn, rightColumn] = initialColumns;
+    const [leftColumn, ...otherColumns] = initialColumns;
     const fragment = document.createDocumentFragment();
     entries.forEach((entry) => fragment.appendChild(entry.card));
     leftColumn.appendChild(fragment);
@@ -293,7 +293,10 @@
     leftColumn.style.setProperty('flex', '1 1 100%', 'important');
     leftColumn.style.setProperty('width', '100%', 'important');
     leftColumn.style.setProperty('min-width', '0', 'important');
-    rightColumn.style.setProperty('display', 'none', 'important');
+    // As outras colunas ficam vazias depois da movimentação dos cards.
+    otherColumns.forEach((column) =>
+      column.style.setProperty('display', 'none', 'important'),
+    );
     // Mostra o total de cards, esgotados e produtos sem preço reconhecido.
     // Confira o total com o da wishlist para verificar se tudo foi carregado.
     const soldOutCount = entries.filter((entry) => entry.soldOut).length;

@@ -11,7 +11,7 @@ Cada pasta tem um README com as instruções de uso, as configurações e os det
 
 ## Como usar
 
-Abra a lista de desejos no navegador, copie o script correspondente e execute-o no console do painel Inspect (Inspecionar). Para a Shein, é preciso ativar o **Modo Mobile** antes de executar o script. Confira os passos completos no README de cada ordenador.
+Abra a lista de desejos no navegador, copie o script correspondente e execute-o no console do painel Inspect (Inspecionar). Para a Shein, acesse a versão mobile em [m.shein.com/br/](https://m.shein.com/br/) antes de executar o script. Confira os passos completos no README de cada ordenador.
 
 Os scripts usam os preços mostrados nos cards, que podem ser diferentes dos valores finais no carrinho. Confira também a quantidade de produtos carregados no console.
 
