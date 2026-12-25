@@ -2,9 +2,9 @@
 // Organiza temporariamente a lista de desejos da Shein pelo preço exibido.
 
 /* ############ INSTRUÇÕES ########### */
-// 1. Acesse https://m.shein.com/br/ no navegador e abra sua lista de desejos.
-// 2. Se quiser, aplique os filtros da lista antes de executar o script.
-// 3. Copie este arquivo inteiro e cole no console do navegador.
+// 1. Acesse https://m.shein.com/br/ no navegador e execute este arquivo no console.
+// 2. Abra a lista desejada ou aplique/remova um filtro para iniciar uma nova busca.
+// 3. Aguarde o carregamento e a ordenação. Use o botão para filtrar por envio nacional.
 //
 // Observações:
 // - Para cancelar o script, digite no console: window.__sheinWishlistSorter.stop()
@@ -17,8 +17,8 @@
   // espaçamento entre os cards. Se a Shein estiver demorando para carregar,
   // aumentar os tempos dá mais oportunidade para os produtos aparecerem.
   const settings = {
-    waitBetweenScrollsMs: 10,
-    waitAtBottomMs: 2000,
+    waitBetweenScrollsMs: 150,
+    waitAtBottomMs: 1750,
     stableBottomChecks: 6,
     maxScrollSteps: 15000,
     gridGap: '6px',
@@ -102,8 +102,222 @@
     return candidates[0];
   };
 
+  // A captura começa antes da nova busca. Guardamos o estado dos produtos por
+  // ID e marcamos como desconhecidos os IDs que vierem com valores conflitantes.
+  // A página continua recebendo as respostas normalmente; não criamos pedidos.
+  const shippingById = new Map();
+  const ambiguousIds = new Set();
+  const requestMetadata = new WeakMap();
+  const originalOpen = XMLHttpRequest.prototype.open;
+  const originalSend = XMLHttpRequest.prototype.send;
+  const originalFetch = window.fetch;
+  let captureActive = true;
+  let firstBatch = null;
+  let requestSequence = 0;
+  let selectedSearch = null;
+  let searchChanged = false;
+  let pendingResponses = 0;
+
+  // Assim como no diagnóstico testado, acompanhamos o endpoint da wishlist e
+  // não comparamos todos os parâmetros: alguns podem mudar entre os lotes.
+  // O identificador do board é guardado quando estiver presente na requisição.
+  const describeRequest = (input) => {
+    try {
+      const url = new URL(input, location.href);
+      if (
+        url.origin !== location.origin ||
+        !url.pathname.endsWith('/get_wishlist_by_filter')
+      )
+        return null;
+      return {
+        page: Number(url.searchParams.get('page') || '1'),
+        groupId: url.searchParams.get('groupId'),
+        sequence: ++requestSequence,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const recordBatch = (request, data) => {
+    if (
+      !captureActive ||
+      data?.code !== '0' ||
+      !Array.isArray(data?.info?.products)
+    )
+      return;
+    if (!selectedSearch) {
+      if (request.page !== 1) return;
+      selectedSearch = request;
+      firstBatch = { request, data };
+    } else if (request.sequence < selectedSearch.sequence) return;
+    else if (
+      (request.groupId &&
+        selectedSearch.groupId &&
+        request.groupId !== selectedSearch.groupId) ||
+      (request.page === 1 && request.sequence !== selectedSearch.sequence)
+    ) {
+      // Uma nova página 1 ou um board diferente pode indicar outra busca.
+      // Parametrizações diferentes dos demais lotes, por si só, não indicam isso.
+      searchChanged = true;
+      return;
+    }
+
+    for (const product of data.info.products) {
+      if (product.goods_id == null) continue;
+      const id = String(product.goods_id);
+      // A etiqueta localDelivery indica o envio nacional. O quickship pode
+      // ser zero mesmo quando a etiqueta existe, então não usamos esse campo.
+      // Um objeto de etiquetas vazio indica ausência da etiqueta; se o próprio
+      // objeto não vier ou o texto for diferente do esperado, o status é desconhecido.
+      const labels = product.productInfoLabels;
+      const localDelivery = labels?.localDelivery;
+      const labelText = localDelivery?.tag_val_name_lang;
+      const value =
+        !labels || typeof labels !== 'object' || Array.isArray(labels)
+          ? null
+          : localDelivery == null
+            ? false
+            : typeof labelText === 'string' &&
+                labelText.trim().toLocaleLowerCase('pt-BR') === 'envio nacional'
+              ? true
+              : null;
+      if (shippingById.has(id) && shippingById.get(id) !== value)
+        ambiguousIds.add(id);
+      else shippingById.set(id, value);
+    }
+    console.info(
+      `%c[ScriptShein] Lote capturado: %c${request.page}%c, produtos: %c${data.info.products.length}`,
+      'color: lightgreen;',
+      'color: green;',
+      'color: lightgreen;',
+      'color: green;',
+    );
+  };
+
+  // XHR e fetch são observados sem alterar as respostas. Só capturamos chamadas
+  // iniciadas após instalar o script e restauramos as funções ao finalizar.
+  const wrappedOpen = function (method, url, ...rest) {
+    const request = describeRequest(url);
+    if (request) requestMetadata.set(this, request);
+    else requestMetadata.delete(this);
+    return originalOpen.call(this, method, url, ...rest);
+  };
+  const wrappedSend = function (...args) {
+    const request = requestMetadata.get(this);
+    if (captureActive && request) {
+      pendingResponses++;
+      this.addEventListener(
+        'loadend',
+        () => {
+          try {
+            if (captureActive && this.status >= 200 && this.status < 300) {
+              const data =
+                this.responseType === 'json'
+                  ? this.response
+                  : JSON.parse(this.responseText);
+              recordBatch(request, data);
+            }
+          } catch {
+            console.warn(
+              '[ScriptShein] Não foi possível ler um lote da wishlist.',
+            );
+          } finally {
+            pendingResponses--;
+          }
+        },
+        { once: true },
+      );
+    }
+    return originalSend.apply(this, args);
+  };
+  const wrappedFetch = function (...args) {
+    const input = args[0];
+    const url =
+      typeof input === 'string' || input instanceof URL
+        ? String(input)
+        : input?.url;
+    const request = captureActive ? describeRequest(url) : null;
+    if (!request) return originalFetch.apply(this, args);
+    pendingResponses++;
+    return originalFetch.apply(this, args).then(
+      (response) => {
+        if (response.ok) {
+          response
+            .clone()
+            .json()
+            .then((data) => recordBatch(request, data))
+            .catch(() =>
+              console.warn(
+                '[ScriptShein] Não foi possível ler um lote da wishlist.',
+              ),
+            )
+            .finally(() => {
+              pendingResponses--;
+            });
+        } else pendingResponses--;
+        return response;
+      },
+      (error) => {
+        pendingResponses--;
+        throw error;
+      },
+    );
+  };
+  XMLHttpRequest.prototype.open = wrappedOpen;
+  XMLHttpRequest.prototype.send = wrappedSend;
+  window.fetch = wrappedFetch;
+
+  const stopCapture = () => {
+    captureActive = false;
+    if (XMLHttpRequest.prototype.open === wrappedOpen)
+      XMLHttpRequest.prototype.open = originalOpen;
+    if (XMLHttpRequest.prototype.send === wrappedSend)
+      XMLHttpRequest.prototype.send = originalSend;
+    if (window.fetch === wrappedFetch) window.fetch = originalFetch;
+  };
+
   try {
-    const container = findWishlistContainer();
+    // Esperamos uma nova primeira página antes de procurar a lista. Isso permite
+    // abrir um board ou mudar um filtro depois de instalar o interceptador.
+    console.info(
+      '[ScriptShein] Captura ativa. Abra a lista desejada ou altere um filtro da Shein.',
+    );
+    while (!firstBatch && !state.stopRequested) await sleep(200);
+    if (state.stopRequested) throw new Error('Execução interrompida a pedido.');
+    // A resposta pode chegar antes de a Shein desenhar os cards na página.
+    let container = null;
+    for (let attempt = 0; attempt < 150 && !state.stopRequested; attempt++) {
+      try {
+        container = findWishlistContainer();
+      } catch {
+        /* A lista ainda está carregando. */
+      }
+      if (
+        container &&
+        getCards(container).length &&
+        firstBatch.data.info.products.some((product) =>
+          getCards(container).some(
+            (card) =>
+              card
+                .querySelector('[data-goods-id], [data-list-item-id]')
+                ?.getAttribute('data-goods-id') === String(product.goods_id) ||
+              card
+                .querySelector('[data-list-item-id]')
+                ?.getAttribute('data-list-item-id') ===
+                String(product.goods_id),
+          ),
+        )
+      )
+        break;
+      container = null;
+      await sleep(200);
+    }
+    if (state.stopRequested) throw new Error('Execução interrompida a pedido.');
+    if (!container)
+      throw new Error(
+        'A lista da resposta capturada não apareceu. Execute novamente e abra a lista desejada.',
+      );
 
     // Ajusta o espaço acima da lista para evitar que o filtro deixe um vão
     // grande na página. A regra usa !important para prevalecer sobre o estilo
@@ -165,6 +379,10 @@
     await sleep(settings.waitBetweenScrollsMs);
 
     for (let step = 0; step < settings.maxScrollSteps; step++) {
+      if (searchChanged)
+        throw new Error(
+          'A busca mudou durante o carregamento. Execute o script novamente.',
+        );
       if (state.stopRequested)
         throw new Error(
           '[ScriptShein] Execução interrompida a pedido. Nenhum card foi reorganizado.',
@@ -216,7 +434,7 @@
         const boundaryName = reachedRecommendations
           ? 'início das recomendações'
           : 'fim da página';
-        console.info(
+        console.warn(
           `[ScriptShein] Verificando ${boundaryName}: ${bottomChecksWithoutChange}/${settings.stableBottomChecks}; ${cardCountAfter} produtos.`,
         );
         if (bottomChecksWithoutChange >= settings.stableBottomChecks) {
@@ -243,6 +461,18 @@
       throw new Error(
         '[ScriptShein] O limite de rolagens foi atingido antes de confirmar o fim. Nenhum card foi reorganizado.',
       );
+    // Aguarda brevemente respostas que ainda estejam sendo lidas antes de classificar.
+    for (
+      let attempt = 0;
+      pendingResponses > 0 && attempt < 50 && !state.stopRequested;
+      attempt++
+    )
+      await sleep(100);
+    if (state.stopRequested || searchChanged)
+      throw new Error(
+        'Execução interrompida ou busca alterada antes da ordenação.',
+      );
+    stopCapture();
     // Remove as recomendações depois da rolagem, inclusive se a seção tiver
     // aparecido durante o carregamento. Ela volta ao recarregar a página.
     const recommendationSections = Array.from(
@@ -297,6 +527,95 @@
     otherColumns.forEach((column) =>
       column.style.setProperty('display', 'none', 'important'),
     );
+    // Relaciona os dados capturados aos cards originais. Produtos sem ID,
+    // dados ausentes ou conflitantes ficam desconhecidos, sem etiqueta.
+    const shippingEntries = entries.map((entry) => {
+      const product = entry.card.querySelector(
+        '[data-goods-id], [data-list-item-id]',
+      );
+      const id =
+        product?.getAttribute('data-goods-id') ??
+        product?.getAttribute('data-list-item-id');
+      const status =
+        id && !ambiguousIds.has(id) && shippingById.has(id)
+          ? shippingById.get(id)
+          : null;
+      if (status === true) {
+        const image = entry.card.querySelector('.bs-product-card__img');
+        if (image) {
+          // A etiqueta é sobreposta à imagem sem bloquear os cliques no card.
+          image.style.setProperty('position', 'relative');
+          const label = document.createElement('span');
+          label.textContent = 'ENVIO NACIONAL';
+          label.style.cssText =
+            'position:absolute;top:0;left:0;z-index:10;background:#008000;color:#fff;padding:3px 5px;font-size:10px;line-height:1.2;border-radius:0 0 5px 0;pointer-events:none;';
+          image.appendChild(label);
+        }
+      }
+      return { ...entry, shippingStatus: status };
+    });
+    const unknownCount = shippingEntries.filter(
+      (entry) => entry.shippingStatus === null,
+    ).length;
+    const nationalCount = shippingEntries.filter(
+      (entry) => entry.shippingStatus === true,
+    ).length;
+
+    // O botão mantém desconhecidos visíveis, pois não sabemos se têm envio
+    // nacional. Um segundo clique restaura os cards ocultados, na mesma ordem.
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Envio rápido';
+    button.setAttribute('aria-pressed', 'false');
+    button.style.cssText =
+      'position:fixed;top:60px;right:12px;z-index:9999;background:#008000;color:white;border:0;border-radius:5px;padding:8px 12px;cursor:pointer;';
+    let shippingFilterEnabled = false;
+    const originalDisplays = new Map(
+      shippingEntries.map((entry) => [
+        entry.card,
+        {
+          value: entry.card.style.getPropertyValue('display'),
+          priority: entry.card.style.getPropertyPriority('display'),
+        },
+      ]),
+    );
+    button.addEventListener('click', () => {
+      shippingFilterEnabled = !shippingFilterEnabled;
+      button.setAttribute('aria-pressed', String(shippingFilterEnabled));
+      button.textContent = shippingFilterEnabled
+        ? 'Mostrar todos'
+        : 'Envio rápido';
+      for (const entry of shippingEntries) {
+        if (shippingFilterEnabled && entry.shippingStatus === false) {
+          entry.card.style.setProperty('display', 'none', 'important');
+        } else {
+          const original = originalDisplays.get(entry.card);
+          if (original.value)
+            entry.card.style.setProperty(
+              'display',
+              original.value,
+              original.priority,
+            );
+          else entry.card.style.removeProperty('display');
+        }
+      }
+      console.info(
+        '[ScriptShein] Filtro de envio nacional:',
+        shippingFilterEnabled ? 'ativado' : 'desativado',
+      );
+    });
+    document.body.appendChild(button);
+    console.info(
+      '[ScriptShein] Envio nacional:',
+      nationalCount,
+      '| Sem identificação:',
+      unknownCount,
+    );
+    if (unknownCount)
+      console.warn(
+        '[ScriptShein] Produtos sem identificação continuam visíveis ao usar o filtro.',
+      );
+
     // Mostra o total de cards, esgotados e produtos sem preço reconhecido.
     // Confira o total com o da wishlist para verificar se tudo foi carregado.
     const soldOutCount = entries.filter((entry) => entry.soldOut).length;
@@ -319,6 +638,7 @@
     console.error('[ScriptShein] Ordenador da Shein:', error.message, error);
   } finally {
     // Permite uma nova execução, inclusive depois de um erro ou interrupção.
+    stopCapture();
     state.running = false;
     // Converte o tempo decorrido em horas, minutos e segundos para facilitar
     // a leitura. Os segundos incluem duas casas decimais para os testes rápidos.
